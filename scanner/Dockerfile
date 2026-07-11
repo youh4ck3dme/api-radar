@@ -1,4 +1,5 @@
-FROM python:3.9-slim
+FROM python:3.11-slim
 WORKDIR /app
 COPY . .
-CMD ["python", "scanner/nginx_log_collector.py"]
+ENV PYTHONPATH=/app
+CMD ["python3", "scanner/nginx_log_collector.py"]

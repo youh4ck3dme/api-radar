@@ -8,6 +8,8 @@ from .scanner import run_scanner_background
 import os
 from pydantic import BaseModel
 
+from ..config import settings
+
 class SubscriptionInfo(BaseModel):
     endpoint: str
     keys: dict
@@ -16,7 +18,7 @@ router = APIRouter()
 
 @router.get("/radar/vapid-key")
 def get_vapid_key():
-    return {"publicKey": os.getenv("VAPID_PUBLIC_KEY")}
+    return {"publicKey": settings.VAPID_PUBLIC_KEY or None}
 
 @router.post("/radar/subscribe")
 def subscribe_notifications(sub: SubscriptionInfo, db: Session = Depends(get_db)):

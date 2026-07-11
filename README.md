@@ -50,11 +50,13 @@ cd api-radar
 
 ### 2. Start with Docker
 ```bash
-docker-compose -f docker/docker-compose.yml up --build
+docker compose -f docker/docker-compose.yml up --build
 ```
 
-### 3. Open dashboard
-Open your browser at `http://localhost:6666` (Vue.js) or check API at `http://localhost:8000/endpoints`.
+Services:
+- **Dashboard**: http://localhost:6666
+- **Backend API**: http://localhost:8000
+- **API docs**: http://localhost:8000/docs
 
 ## Overené v MVP
 Testovací scenár potvrdil, že systém vie načítať logy, rozpoznať endpointy a spočítať výskyty.

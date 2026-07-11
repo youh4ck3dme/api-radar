@@ -2,10 +2,12 @@ import os
 import time
 import sqlite3
 import subprocess
+import sys
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(PROJECT_ROOT, "scanner", "access.log")
 DB_FILE = os.path.join(PROJECT_ROOT, "api_radar.db")
+PYTHON = sys.executable
 
 DUMMY_LOGS = [
     '88.212.19.47 - - [08/Mar/2026:00:07:21 +0100] "GET /api/users HTTP/1.1" 200',
@@ -18,13 +20,13 @@ DUMMY_LOGS = [
 def run_test():
     # 0. Import OpenAPI docs
     print("Importing known endpoints...")
-    subprocess.run(["python", "parser/openapi_parser.py", "sample_openapi.json"], check=True)
+    subprocess.run([PYTHON, "parser/openapi_parser.py", "sample_openapi.json"], check=True, cwd=PROJECT_ROOT)
 
     # 1. Start the scanner in the background
     print("Starting scanner...")
     scanner_env = os.environ.copy()
     scanner_env["PYTHONPATH"] = PROJECT_ROOT
-    process = subprocess.Popen(["python", "scanner/nginx_log_collector.py"], cwd=PROJECT_ROOT, env=scanner_env)
+    process = subprocess.Popen([PYTHON, "scanner/nginx_log_collector.py"], cwd=PROJECT_ROOT, env=scanner_env)
     
     time.sleep(1) # Give it time to initialize
     

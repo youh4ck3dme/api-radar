@@ -2,20 +2,18 @@
 
 import time
 import os
-import sys
-from sqlalchemy.orm import Session
-from .models import ObservedEndpoint, DocumentedEndpoint
-from ..db import SessionLocal
 import re
 import json
+from sqlalchemy.orm import Session
 from pywebpush import webpush, WebPushException
 from .models import ObservedEndpoint, DocumentedEndpoint, PushSubscription
-
-VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY")
-VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY")
-VAPID_MAILTO = os.getenv("VAPID_MAILTO", "mailto:admin@example.com")
+from ..db import SessionLocal
+from ..config import settings
 
 def send_push_notification(db: Session, title, message):
+    if not settings.VAPID_PRIVATE_KEY:
+        return
+
     subs = db.query(PushSubscription).all()
     for sub in subs:
         try:
@@ -25,8 +23,8 @@ def send_push_notification(db: Session, title, message):
                     "keys": {"p256dh": sub.p256dh, "auth": sub.auth}
                 },
                 data=json.dumps({"title": title, "body": message}),
-                vapid_private_key=VAPID_PRIVATE_KEY,
-                vapid_claims={"sub": VAPID_MAILTO}
+                vapid_private_key=settings.VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": settings.VAPID_MAILTO}
             )
         except WebPushException as ex:
             print(f"Push failed: {ex}")
