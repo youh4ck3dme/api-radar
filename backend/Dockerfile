@@ -12,6 +12,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY alembic ./alembic
 
-EXPOSE 5555 5556
+EXPOSE 8000
 CMD ["gunicorn", "-c", "app/gunicorn_conf.py", "app.main:app"]
 

@@ -1,480 +1,196 @@
 """
 Test suite for composite authentication system.
-
-This module tests the composite authentication pattern that combines
+Tests the actual CompositeAuthService and AuthMigrationService APIs.
 """
 
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import Mock, patch
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_composite import CompositeAuthService, AuthMigrationService
-from app.auth_local import AuthService
-from app.auth_neon import NeonAuthenticator
 from app.models import User
-from app.schemas import UserCreate, UserResponse
 
 
-class TestCompositeAuthenticator:
-    """Test cases for CompositeAuthenticator."""
+class TestCompositeAuthService:
+    @pytest.fixture
+    def composite_auth(self):
+        return CompositeAuthService()
 
     @pytest.fixture
     def mock_db(self):
-        """Mock database session."""
-        return Mock(spec=AsyncSession)
+        return Mock()
 
-    @pytest.fixture
-    def mock_local_auth(self):
-        """Mock local authenticator."""
-        return Mock(spec=AuthService)
+    def test_initialization(self, composite_auth):
+        assert composite_auth is not None
+        assert hasattr(composite_auth, "authenticate_composite")
+        assert hasattr(composite_auth, "login_composite")
 
-    @pytest.fixture
-    def mock_neon_auth(self):
-        """Mock Neon authenticator."""
-        return Mock(spec=NeonAuthenticator)
-
-    @pytest.fixture
-    def composite_auth(self):
-        """Create composite authenticator."""
-        return CompositeAuthService()
-
-    @pytest.mark.asyncio
-    async def test_register_user_local_success(self, composite_auth, mock_db):
-        """Test successful user registration via local authentication."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_db.add = Mock()
-        mock_db.commit = AsyncMock()
-        mock_db.refresh = AsyncMock()
-
-        # Act
-        result = await composite_auth.register_user(mock_db, user_data)
-
-        # Assert
-        assert result is not None
-        mock_db.add.assert_called_once()
-        mock_db.commit.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_login_user_local_success(self, composite_auth, mock_db):
-        """Test successful user login via local authentication."""
-        # Arrange
-        email = "test@example.com"
-        password = "password123"
-        
-        # Mock user
-        mock_user = Mock()
-        mock_user.email = email
-        mock_user.is_active = True
-        mock_user.hashed_password = "hashed_password"
-        
-        # Mock db query
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_user
-
-        # Act
-        result = await composite_auth.login_composite(email, password, mock_db)
-
-        # Assert
-        assert result is not None
-        assert "access_token" in result
-        assert "token_type" in result
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_local_success(self, composite_auth, mock_db):
-        """Test successful user retrieval via local authentication."""
-        # Arrange
-        token = "valid_token"
-        mock_user = Mock()
+    @patch("app.auth_composite.is_neon_trial_active", return_value=False)
+    @patch("app.auth_composite.decode_access_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    def test_authenticate_composite_local_success(
+        self, mock_get_user, mock_decode, _mock_neon, composite_auth, mock_db
+    ):
+        mock_decode.return_value = {"sub": "test@example.com"}
+        mock_user = Mock(spec=User)
         mock_user.email = "test@example.com"
         mock_user.is_active = True
-        
-        # Mock decode function
-        with patch('app.auth_composite.decode_access_token') as mock_decode:
-            mock_decode.return_value = {"sub": "test@example.com"}
-            mock_db.query.return_value.filter.return_value.first.return_value = mock_user
+        mock_get_user.return_value = mock_user
 
-            # Act
-            result = await composite_auth.authenticate_composite(type('obj', (object,), {'credentials': token})(), mock_db)
+        credentials = Mock()
+        credentials.credentials = "valid_token"
 
-            # Assert
-            assert result is not None
-            assert result.email == "test@example.com"
-
-    @pytest.mark.asyncio
-    async def test_register_user_neon_fallback(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test user registration fallback to Neon when local fails."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.register_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.register_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-
-        # Act
-        result = await composite_auth.register_user(mock_db, user_data)
-
-        # Assert
-        assert result.username == "testuser"
+        result = composite_auth.authenticate_composite(credentials, mock_db)
         assert result.email == "test@example.com"
-        mock_local_auth.register_user.assert_called_once_with(mock_db, user_data)
-        mock_neon_auth.register_user.assert_called_once_with(mock_db, user_data)
 
-    @pytest.mark.asyncio
-    async def test_register_user_both_fail(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test registration failure when both local and Neon authentication fail."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.register_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.register_user = AsyncMock(side_effect=Exception("Neon auth failed"))
+    @patch("app.auth_composite.is_neon_trial_active", return_value=False)
+    @patch("app.auth_composite.decode_access_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    def test_authenticate_composite_inactive_user(
+        self, mock_get_user, mock_decode, _mock_neon, composite_auth, mock_db
+    ):
+        mock_decode.return_value = {"sub": "test@example.com"}
+        mock_get_user.return_value = None
 
-        # Act & Assert
+        credentials = Mock()
+        credentials.credentials = "valid_token"
+
         with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.register_user(mock_db, user_data)
-
-        assert exc_info.value.status_code == 500
-        assert "Registration failed" in str(exc_info.value.detail)
-
-    @pytest.mark.asyncio
-    async def test_login_user_neon_fallback(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test user login fallback to Neon when local fails."""
-        # Arrange
-        login_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.login_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.login_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-
-        # Act
-        result = await composite_auth.login_user(mock_db, login_data)
-
-        # Assert
-        assert result.username == "testuser"
-        assert result.email == "test@example.com"
-        mock_local_auth.login_user.assert_called_once_with(mock_db, login_data)
-        mock_neon_auth.login_user.assert_called_once_with(mock_db, login_data)
-
-    @pytest.mark.asyncio
-    async def test_login_user_both_fail(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test login failure when both local and Neon authentication fail."""
-        # Arrange
-        login_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.login_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.login_user = AsyncMock(side_effect=Exception("Neon auth failed"))
-
-        # Act & Assert
-        with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.login_user(mock_db, login_data)
-
+            composite_auth.authenticate_composite(credentials, mock_db)
         assert exc_info.value.status_code == 401
-        assert "Authentication failed" in str(exc_info.value.detail)
 
-    @pytest.mark.asyncio
-    async def test_get_current_user_neon_fallback(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test user retrieval fallback to Neon when local fails."""
-        # Arrange
-        token = "valid_token"
-        mock_local_auth.get_current_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.get_current_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
+    @patch("app.auth_composite.is_neon_trial_active", return_value=False)
+    @patch("app.auth_composite.decode_access_token")
+    def test_authenticate_composite_invalid_payload(
+        self, mock_decode, _mock_neon, composite_auth, mock_db
+    ):
+        mock_decode.return_value = {}
 
-        # Act
-        result = await composite_auth.get_current_user(mock_db, token)
+        credentials = Mock()
+        credentials.credentials = "valid_token"
 
-        # Assert
-        assert result.username == "testuser"
-        assert result.email == "test@example.com"
-        mock_local_auth.get_current_user.assert_called_once_with(mock_db, token)
-        mock_neon_auth.get_current_user.assert_called_once_with(mock_db, token)
-
-    @pytest.mark.asyncio
-    async def test_get_current_user_both_fail(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test user retrieval failure when both local and Neon authentication fail."""
-        # Arrange
-        token = "invalid_token"
-        mock_local_auth.get_current_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.get_current_user = AsyncMock(side_effect=Exception("Neon auth failed"))
-
-        # Act & Assert
         with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.get_current_user(mock_db, token)
-
+            composite_auth.authenticate_composite(credentials, mock_db)
         assert exc_info.value.status_code == 401
-        assert "Authentication failed" in str(exc_info.value.detail)
 
-    @pytest.mark.asyncio
-    async def test_get_current_user_neon_fallback_with_different_token(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test user retrieval fallback to Neon when local fails with different token format."""
-        # Arrange
-        neon_token = "neon_token_format"
-        mock_local_auth.get_current_user = AsyncMock(side_effect=Exception("Local auth failed"))
-        mock_neon_auth.get_current_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="neonuser",
-            email="neon@example.com"
-        ))
+    @patch("app.auth_composite.is_neon_trial_active", return_value=True)
+    @patch("app.auth_composite.get_neon_auth_user")
+    @patch("app.auth_composite.decode_access_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    def test_authenticate_composite_neon_success(
+        self, mock_get_user, mock_decode, mock_neon_user, _mock_neon, composite_auth, mock_db
+    ):
+        mock_user = Mock(spec=User)
+        mock_user.email = "neon@example.com"
+        mock_neon_user.return_value = mock_user
 
-        # Act
-        result = await composite_auth.get_current_user(mock_db, neon_token)
+        credentials = Mock()
+        credentials.credentials = "neon_token"
 
-        # Assert
-        assert result.username == "neonuser"
+        result = composite_auth.authenticate_composite(credentials, mock_db)
         assert result.email == "neon@example.com"
-        mock_local_auth.get_current_user.assert_called_once_with(mock_db, neon_token)
-        mock_neon_auth.get_current_user.assert_called_once_with(mock_db, neon_token)
+        mock_neon_user.assert_called_once()
+        mock_decode.assert_not_called()
 
-    @pytest.mark.asyncio
-    async def test_composite_auth_initialization(self):
-        """Test composite authenticator initialization."""
-        # Act
-        auth = CompositeAuthService()
+    @patch("app.auth_composite.is_neon_trial_active", return_value=True)
+    @patch("app.auth_composite.get_neon_auth_user")
+    @patch("app.auth_composite.decode_access_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    def test_authenticate_composite_neon_fallback_to_local(
+        self, mock_get_user, mock_decode, mock_neon_user, _mock_neon, composite_auth, mock_db
+    ):
+        mock_neon_user.side_effect = HTTPException(status_code=503, detail="Neon unavailable")
+        mock_decode.return_value = {"sub": "test@example.com"}
+        mock_user = Mock(spec=User)
+        mock_user.email = "test@example.com"
+        mock_user.is_active = True
+        mock_get_user.return_value = mock_user
 
-        # Assert
-        assert auth is not None
-        assert hasattr(auth, 'authenticate_composite')
-        assert hasattr(auth, 'login_composite')
+        credentials = Mock()
+        credentials.credentials = "local_token"
 
-    @pytest.mark.asyncio
-    async def test_error_handling_with_detailed_logging(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test error handling with detailed logging for debugging."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        local_error = Exception("Detailed local auth error")
-        neon_error = Exception("Detailed Neon auth error")
-        
-        mock_local_auth.register_user = AsyncMock(side_effect=local_error)
-        mock_neon_auth.register_user = AsyncMock(side_effect=neon_error)
+        result = composite_auth.authenticate_composite(credentials, mock_db)
+        assert result.email == "test@example.com"
 
-        # Act & Assert
+    @patch("app.auth_composite.AuthService.authenticate_user")
+    def test_login_composite_local_success(self, mock_auth, composite_auth, mock_db):
+        mock_auth.return_value = {
+            "access_token": "token",
+            "refresh_token": "refresh",
+            "token_type": "bearer",
+            "user_id": 1,
+            "email": "test@example.com",
+        }
+
+        result = composite_auth.login_composite("test@example.com", "password123", mock_db)
+        assert result["access_token"] == "token"
+        mock_auth.assert_called_once_with("test@example.com", "password123", mock_db)
+
+    @patch("app.auth_composite.is_neon_trial_active", return_value=True)
+    @patch("app.auth_composite.AuthService.authenticate_user")
+    def test_login_composite_neon_redirect_on_failure(
+        self, mock_auth, _mock_neon, composite_auth, mock_db
+    ):
+        mock_auth.side_effect = HTTPException(status_code=401, detail="Invalid credentials")
+
         with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.register_user(mock_db, user_data)
+            composite_auth.login_composite("test@example.com", "wrong", mock_db)
+        assert exc_info.value.status_code == 400
+        assert "Neon Auth" in exc_info.value.detail
 
-        assert exc_info.value.status_code == 500
-        error_detail = str(exc_info.value.detail)
-        assert "Registration failed" in error_detail
-        # Note: In actual implementation, you might want to include error details in logs
-        # but not necessarily in the user-facing error message for security reasons
+    @patch("app.auth_composite.is_neon_trial_active", return_value=False)
+    @patch("app.auth_composite.AuthService.authenticate_user")
+    def test_login_composite_re_raises_non_401(
+        self, mock_auth, _mock_neon, composite_auth, mock_db
+    ):
+        mock_auth.side_effect = HTTPException(status_code=400, detail="Inactive user")
 
-    @pytest.mark.asyncio
-    async def test_performance_with_fast_local_auth(self, composite_auth, mock_db, mock_local_auth):
-        """Test that local authentication is tried first for performance."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.register_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-
-        # Act
-        result = await composite_auth.register_user(mock_db, user_data)
-
-        # Assert
-        assert result.username == "testuser"
-        # Verify that Neon auth was not called when local auth succeeded
-        assert not mock_local_auth.register_user.called or mock_local_auth.register_user.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_authentication_flow_integration(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test the complete authentication flow integration."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        
-        # Mock successful registration and login
-        mock_local_auth.register_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-        mock_local_auth.login_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-        mock_local_auth.get_current_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-
-        # Act - Register user
-        register_result = await composite_auth.register_user(mock_db, user_data)
-        
-        # Act - Login user
-        login_result = await composite_auth.login_user(mock_db, user_data)
-        
-        # Act - Get current user
-        current_user = await composite_auth.get_current_user(mock_db, "valid_token")
-
-        # Assert
-        assert register_result.username == "testuser"
-        assert login_result.username == "testuser"
-        assert current_user.username == "testuser"
-        
-        # Verify all methods were called
-        mock_local_auth.register_user.assert_called_once()
-        mock_local_auth.login_user.assert_called_once()
-        mock_local_auth.get_current_user.assert_called_once()
+        with pytest.raises(HTTPException) as exc_info:
+            composite_auth.login_composite("test@example.com", "pass", mock_db)
+        assert exc_info.value.status_code == 400
 
 
-class TestCompositeAuthenticatorEdgeCases:
-    """Test edge cases and error scenarios for CompositeAuthenticator."""
-
+class TestAuthMigrationService:
     @pytest.fixture
     def mock_db(self):
-        """Mock database session."""
-        return Mock(spec=AsyncSession)
+        db = Mock()
+        db.add = Mock()
+        db.commit = Mock()
+        db.refresh = Mock()
+        return db
 
-    @pytest.fixture
-    def mock_local_auth(self):
-        """Mock local authenticator."""
-        return Mock(spec=LocalAuthenticator)
+    @patch("app.auth_composite.verify_neon_auth_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    @patch("app.auth_composite.CRUDUser.create")
+    def test_migrate_neon_to_local_new_user(
+        self, mock_create, mock_get, mock_verify, mock_db
+    ):
+        mock_verify.return_value = {"email": "new@example.com"}
+        mock_get.return_value = None
+        mock_user = Mock(spec=User)
+        mock_user.email = "new@example.com"
+        mock_create.return_value = mock_user
 
-    @pytest.fixture
-    def mock_neon_auth(self):
-        """Mock Neon authenticator."""
-        return Mock(spec=NeonAuthenticator)
+        result = AuthMigrationService.migrate_neon_to_local("neon_token", "newpass", mock_db)
+        assert result.email == "new@example.com"
+        mock_create.assert_called_once()
 
-    @pytest.fixture
-    def composite_auth(self):
-        """Create composite authenticator."""
-        return CompositeAuthService()
+    @patch("app.auth_composite.verify_neon_auth_token")
+    @patch("app.auth_composite.CRUDUser.get_by_email")
+    def test_migrate_neon_to_local_existing_user(self, mock_get, mock_verify, mock_db):
+        mock_verify.return_value = {"email": "existing@example.com"}
+        mock_user = Mock(spec=User)
+        mock_user.email = "existing@example.com"
+        mock_get.return_value = mock_user
 
-    @pytest.mark.asyncio
-    async def test_empty_user_data(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test handling of empty user data."""
-        # Arrange
-        empty_data = UserCreate(username="", email="", password="")
-        mock_local_auth.register_user = AsyncMock(side_effect=Exception("Validation error"))
-        mock_neon_auth.register_user = AsyncMock(side_effect=Exception("Validation error"))
+        result = AuthMigrationService.migrate_neon_to_local("neon_token", "newpass", mock_db)
+        assert result.email == "existing@example.com"
+        mock_db.commit.assert_called_once()
 
-        # Act & Assert
-        with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.register_user(mock_db, empty_data)
-
-        assert exc_info.value.status_code == 500
-
-    @pytest.mark.asyncio
-    async def test_invalid_token_format(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test handling of invalid token formats."""
-        # Arrange
-        invalid_token = "invalid_token_format"
-        mock_local_auth.get_current_user = AsyncMock(side_effect=Exception("Invalid token"))
-        mock_neon_auth.get_current_user = AsyncMock(side_effect=Exception("Invalid token"))
-
-        # Act & Assert
-        with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.get_current_user(mock_db, invalid_token)
-
-        assert exc_info.value.status_code == 401
-
-    @pytest.mark.asyncio
-    async def test_network_timeout_handling(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test handling of network timeouts."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        timeout_error = Exception("Network timeout")
-        
-        mock_local_auth.register_user = AsyncMock(side_effect=timeout_error)
-        mock_neon_auth.register_user = AsyncMock(side_effect=timeout_error)
-
-        # Act & Assert
-        with pytest.raises(HTTPException) as exc_info:
-            await composite_auth.register_user(mock_db, user_data)
-
-        assert exc_info.value.status_code == 500
-
-    @pytest.mark.asyncio
-    async def test_concurrent_authentication_requests(self, composite_auth, mock_db, mock_local_auth, mock_neon_auth):
-        """Test handling of concurrent authentication requests."""
-        # Arrange
-        user_data = UserCreate(
-            username="testuser",
-            email="test@example.com",
-            password="password123"
-        )
-        mock_local_auth.register_user = AsyncMock(return_value=UserResponse(
-            id=1,
-            username="testuser",
-            email="test@example.com"
-        ))
-
-        # Act - Simulate concurrent requests
-        import asyncio
-        tasks = [
-            composite_auth.register_user(mock_db, user_data),
-            composite_auth.register_user(mock_db, user_data),
-            composite_auth.register_user(mock_db, user_data)
-        ]
-        
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        # Assert
-        for result in results:
-            if isinstance(result, Exception):
-                # Some requests might fail due to concurrent access
-                assert isinstance(result, HTTPException)
-            else:
-                # Successful requests should return valid user data
-                assert result.username == "testuser"
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    @patch("app.auth_composite.is_neon_trial_active", return_value=True)
+    def test_check_auth_status(self, _mock_neon):
+        status = AuthMigrationService.check_auth_status()
+        assert status["local_auth_available"] is True
+        assert status["neon_auth_active"] is True
+        assert status["recommended_auth"] == "neon"
+        assert "last_checked" in status

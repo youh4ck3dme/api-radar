@@ -132,4 +132,5 @@ class LocalAuthService:
         except jwt.InvalidTokenError:
             raise HTTPException(status_code=401, detail="Invalid refresh token")
 
-# Add to requirements.txt: passlib[bcrypt]
+# Alias for backward compatibility with tests and imports
+AuthService = LocalAuthService

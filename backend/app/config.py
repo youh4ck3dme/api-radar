@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     ALLOWED_HOSTS: str = "localhost,127.0.0.1,0.0.0.0,localhost:8000,localhost:3000,localhost:6666,testserver"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:6666,http://127.0.0.1:6666"
 
+    # Web Push (VAPID) — optional; push notifications are skipped when unset
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_MAILTO: str = "mailto:admin@nexify-studio.tech"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     def validate_security_settings(self) -> None:

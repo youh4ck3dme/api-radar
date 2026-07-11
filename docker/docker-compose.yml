@@ -2,21 +2,27 @@ version: '3.8'
 
 services:
   backend:
-    build: 
+    build:
       context: ..
       dockerfile: backend/Dockerfile
     ports:
       - "8000:8000"
     volumes:
       - ../api_radar.db:/app/api_radar.db
+    environment:
+      - DATABASE_URL=sqlite:///./api_radar.db
+      - ENV=development
+      - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
+      - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
+      - VAPID_MAILTO=${VAPID_MAILTO:-mailto:admin@nexify-studio.tech}
 
   dashboard:
     build:
       context: ../dashboard
     ports:
-      - "5173:5173"
-    environment:
-      - VITE_API_URL=http://localhost:8000
+      - "6666:80"
+    depends_on:
+      - backend
 
   scanner:
     build:
@@ -27,3 +33,6 @@ services:
       - /var/log/nginx:/var/log/nginx:ro
     environment:
       - LOG_PATH=/var/log/nginx/access.log
+      - DATABASE_URL=sqlite:///./api_radar.db
+    depends_on:
+      - backend
